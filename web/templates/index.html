@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DockChat 💬</title>
+  <link rel="icon" href="/static/assets/dockchat-favicon.ico" />
+  <style>
+    :root {
+      --bg: #0d1117;
+      --fg: #e6edf3;
+      --accent: #238636;
+      --secondary: #161b22;
+      --border: #30363d;
+      --sys: #8b949e;
+      --msg-me: #23863633;
+      --msg-other: #1f6feb33;
+      --scroll: #30363d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      display: flex;
+      height: 100vh;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: system-ui, sans-serif;
+      overflow: hidden;
+    }
+    aside {
+      width: 260px;
+      background: var(--secondary);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 0.5rem;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.5rem;
+    }
+    header img {
+      width: 40px; height: 40px;
+    }
+    header h1 {
+      font-size: 1.2rem;
+      margin: 0;
+    }
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    #chat {
+      flex: 1;
+      overflow-y: auto;
+      padding: 1rem;
+      scroll-behavior: smooth;
+    }
+    .sys { color: var(--sys); font-style: italic; margin: .25rem 0; }
+    .msg { margin: .25rem 0; }
+    .me { background: var(--msg-me); padding: .25rem .5rem; border-radius: .25rem; display: inline-block; }
+    .other { background: var(--msg-other); padding: .25rem .5rem; border-radius: .25rem; display: inline-block; }
+    .timestamp { font-size: .7rem; color: var(--sys); margin-left: .5rem; }
+    .sidebar-list {
+      flex: 1;
+      overflow-y: auto;
+      scrollbar-color: var(--scroll) transparent;
+    }
+    .sidebar-list div {
+      padding: .25rem .5rem;
+      border-radius: .25rem;
+      cursor: pointer;
+    }
+    .sidebar-list div:hover {
+      background: var(--border);
+    }
+    #footer {
+      display: flex;
+      padding: .5rem;
+      border-top: 1px solid var(--border);
+    }
+    #footer input {
+      flex: 1;
+      padding: .5rem;
+      border: 1px solid var(--border);
+      background: var(--secondary);
+      color: var(--fg);
+      border-radius: .25rem;
+    }
+    #footer button {
+      margin-left: .5rem;
+      background: var(--accent);
+      border: none;
+      color: white;
+      padding: .5rem 1rem;
+      border-radius: .25rem;
+      cursor: pointer;
+    }
+    #footer button:hover { opacity: 0.9; }
+    .status {
+      font-size: .8rem;
+      color: var(--sys);
+      text-align: right;
+      padding-right: .5rem;
+    }
+    .users {
+      font-size: .8rem;
+      border-top: 1px solid var(--border);
+      padding-top: .5rem;
+      color: var(--sys);
+    }
+    .users span {
+      display: inline-block;
+      background: var(--msg-other);
+      padding: 0.1rem 0.4rem;
+      margin: 0.1rem;
+      border-radius: .25rem;
+    }
+    .room-actions {
+      margin-top: .5rem;
+      border-top: 1px solid var(--border);
+      padding-top: .5rem;
+    }
+    .room-actions input {
+      width: calc(100% - 60px);
+      margin-bottom: .25rem;
+      background: var(--secondary);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: .25rem;
+      padding: .25rem;
+    }
+    .room-actions button {
+      width: 100%;
+      padding: .25rem;
+      border: none;
+      border-radius: .25rem;
+      cursor: pointer;
+      background: var(--accent);
+      color: white;
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <header>
+      <img src="/static/assets/dockchat-logo-64.png" alt="DockChat">
+      <h1>DockChat</h1>
+    </header>
+    <div class="room-actions">
+      <input id="new-room" placeholder="room name" />
+      <label><input type="checkbox" id="public-room" checked /> public</label>
+      <button id="create-room">+ create</button>
+    </div>
+    <h3>Rooms</h3>
+    <div id="rooms" class="sidebar-list"></div>
+    <h3>Users</h3>
+    <div id="users" class="sidebar-list users"></div>
+  </aside>
+
+  <main>
+    <div id="chat"></div>
+    <div class="status" id="status">Connecting...</div>
+    <div id="footer">
+      <input id="username" placeholder="username" style="max-width:150px;margin-right:.5rem;">
+      <input id="text" placeholder="type a message" />
+      <button id="send">Send</button>
+    </div>
+  </main>
+
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script>
+    const socket = io({transports:["websocket","polling"]});
+    const chat = document.getElementById('chat');
+    const roomsDiv = document.getElementById('rooms');
+    const usersDiv = document.getElementById('users');
+    const statusEl = document.getElementById('status');
+
+    let currentRoom = "lobby";
+    let username = "";
+
+    // Utility
+    function pushSys(msg){
+      const el = document.createElement('div');
+      el.className='sys';
+      el.textContent=msg;
+      chat.appendChild(el); chat.scrollTop=chat.scrollHeight;
+    }
+    function pushMsg(u,t){
+      const el = document.createElement('div');
+      el.className='msg';
+      const bubble=document.createElement('span');
+      bubble.className=(u===username)?'me':'other';
+      bubble.textContent=`${u}: ${t}`;
+      const ts=document.createElement('span');
+      ts.className='timestamp';
+      ts.textContent=new Date().toLocaleTimeString();
+      el.appendChild(bubble); el.appendChild(ts);
+      chat.appendChild(el); chat.scrollTop=chat.scrollHeight;
+    }
+
+    // Connection events
+    socket.on("connect", () => {
+      statusEl.textContent = "🟢 Connected";
+      socket.emit("get_rooms");
+    });
+    socket.on("disconnect", () => {
+      statusEl.textContent = "🔴 Offline";
+    });
+
+    // Rooms
+    socket.on("room_list", rooms => {
+      roomsDiv.innerHTML="";
+      rooms.forEach(r=>{
+        const div=document.createElement('div');
+        div.textContent=r.name;
+        div.onclick=()=>joinRoom(r.name);
+        roomsDiv.appendChild(div);
+      });
+    });
+
+    // Users
+    socket.on("user_list", data=>{
+      if(data.room!==currentRoom) return;
+      usersDiv.innerHTML="";
+      data.users.forEach(u=>{
+        const span=document.createElement('span');
+        span.textContent=u;
+        usersDiv.appendChild(span);
+      });
+    });
+
+    // Messages
+    socket.on("system", d=>pushSys(d.message));
+    socket.on("message", d=>pushMsg(d.username, d.text));
+    socket.on("history", arr=>arr.forEach(m=>pushMsg(m.username,m.text)));
+    socket.on("typing", d=>{
+      statusEl.textContent=`${d.username} is typing...`;
+      setTimeout(()=>statusEl.textContent="🟢 Connected",2000);
+    });
+
+    // Room creation
+    document.getElementById('create-room').onclick=()=>{
+      const name=document.getElementById('new-room').value.trim();
+      const pub=document.getElementById('public-room').checked;
+      if(!name) return alert("Enter room name");
+      socket.emit("create_room",{name:name,public:pub});
+      document.getElementById('new-room').value="";
+    };
+
+    // Messaging
+    document.getElementById('send').onclick=()=>{
+      const text=document.getElementById('text').value;
+      if(!text) return;
+      username=document.getElementById('username').value || "anon";
+      socket.emit("message",{username,room:currentRoom,text});
+      document.getElementById('text').value="";
+    };
+    document.getElementById('text').oninput=()=>{
+      username=document.getElementById('username').value || "anon";
+      socket.emit("typing",{username,room:currentRoom});
+    };
+
+    function joinRoom(room){
+      username=document.getElementById('username').value || "anon";
+      socket.emit("leave",{username,room:currentRoom});
+      chat.innerHTML="";
+      currentRoom=room;
+      socket.emit("join",{username,room});
+      pushSys(`Joined ${room}`);
+      document.getElementById('text').focus();
+    }
+
+    // Auto join lobby
+    window.onload=()=>{
+      username="anon";
+      socket.emit("join",{username,room:currentRoom});
+    }
+  </script>
+</body>
+</html>
+
